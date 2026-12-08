@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+TZ_BRT = timezone(timedelta(hours=-3))
 from typing import Any
 
 QUESTIONS: list[dict[str, str]] = [
@@ -98,7 +100,7 @@ def render_spec_md(
     session_id: str = "",
 ) -> str:
     """Render SPEC.md from questionnaire answers or retrofit metadata."""
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now(TZ_BRT).strftime("%d/%m/%Y %H:%M BRT")
     lines = [
         f"# SPEC — {project_name}",
         "",
