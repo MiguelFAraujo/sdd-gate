@@ -60,9 +60,32 @@ def _get_session(conn, session_id: str | None, repo_path: str | None = None):
     return row
 
 
+
+def _trigger_gobot_sdd(name: str, repo: str, kind: str) -> bool:
+    import urllib.request
+    tok_file = Path("/mnt/storage/lab/change-guard/.rollback_token")
+    if not tok_file.exists():
+        return False
+    tok = tok_file.read_text(encoding="utf-8").strip()
+    data = json.dumps({"name": name, "repo": repo, "kind": kind}).encode("utf-8")
+    req = urllib.request.Request(
+        "http://127.0.0.1:8085/api/sdd/start",
+        data=data,
+        headers={"Content-Type": "application/json", "X-Rollback-Token": tok},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
 def cmd_start(args: argparse.Namespace) -> int:
-    repo = Path(args.repo).resolve()
-    repo.mkdir(parents=True, exist_ok=True)
+    repo = Path(args.repo)
+    try:
+        repo.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     session_id = new_session_id()
     now = utc_now_iso()
     _, chat_id = load_telegram_config(Path(args.env_file))
@@ -84,8 +107,17 @@ def cmd_start(args: argparse.Namespace) -> int:
         )
         schedule_timer(conn, session_id, "REMIND_UNANSWERED", delay_hours=6.0)
         msg = format_telegram_questionnaire(session_id, args.name, str(repo), args.kind)
-        enqueue_outbox(conn, chat_id, msg, idempotency_key=f"q:{session_id}")
-        flush_stats = flush_outbox(conn, Path(args.env_file)) if not args.no_send else {"queued": 1, "sent": 0}
+        outbox_id = enqueue_outbox(conn, chat_id, msg, idempotency_key=f"q:{session_id}")
+        gobot_sent = False if args.no_send else _trigger_gobot_sdd(args.name, str(repo), args.kind)
+        if gobot_sent:
+            if outbox_id is not None:
+                conn.execute(
+                    "UPDATE outbox_messages SET status='sent', attempts=attempts+1, sent_at=? WHERE id=?",
+                    (utc_now_iso(), outbox_id),
+                )
+            flush_stats = {"queued": 1, "sent": 1, "via": "gobot"}
+        else:
+            flush_stats = flush_outbox(conn, Path(args.env_file)) if not args.no_send else {"queued": 1, "sent": 0}
 
     print(json.dumps({"session_id": session_id, "status": "PENDING_ANSWERS", "outbox": flush_stats}, ensure_ascii=False))
     return 0

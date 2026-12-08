@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sdd_gate.auditor import audit_repo, scaffold_repo
 from sdd_gate.cli import main, parse_numbered_answers
@@ -96,6 +97,24 @@ class SddGateTests(unittest.TestCase):
             stats = flush_outbox(conn, self.env_path, sender=lambda t, c, m: (True, "ok"))
             self.assertEqual(stats["queued"], 1)
             self.assertEqual(stats["sent"], 1)
+
+    def test_gobot_delivery_marks_questionnaire_outbox_sent(self) -> None:
+        with patch("sdd_gate.cli._trigger_gobot_sdd", return_value=True):
+            rc = main([
+                "--db", str(self.db_path),
+                "--env-file", str(self.env_path),
+                "start", "--name", "demo-app", "--repo", str(self.repo), "--kind", "agent",
+            ])
+        self.assertEqual(rc, 0)
+
+        with connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT status, attempts, sent_at FROM outbox_messages ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+
+        self.assertEqual(row["status"], "sent")
+        self.assertEqual(row["attempts"], 1)
+        self.assertTrue(row["sent_at"])
 
 
 if __name__ == "__main__":
